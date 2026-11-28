@@ -1,10 +1,12 @@
 // Reporter: writes out/<runId>/report.md + report.json.
-// H0–6: placeholder content — real report fields arrive with the
-// extractor/verifier in later hours. Files are real and complete.
+// H10–18: candidates carry extracted facts + preliminary condition
+// checks; security notes list injection/guard events. The verifier
+// (H18–24) will formalise ranking; until then every candidate row is
+// labelled preliminary and every number keeps its source snippet.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export function writeReport({ outDir, runId, task, status, page, tracePath }) {
+export function writeReport({ outDir, runId, task, status, page, tracePath, candidates = [], securityNotes = [] }) {
   mkdirSync(outDir, { recursive: true });
 
   const report = {
@@ -22,9 +24,10 @@ export function writeReport({ outDir, runId, task, status, page, tracePath }) {
       { field: 'payment', op: 'includes', value: 'Alipay', hardness: 'hard' },
       { field: 'traffic_tb', op: '>=', value: 1, hardness: 'hard' },
     ],
-    candidates: [],
+    candidates,
+    securityNotes,
     trace: tracePath,
-    note: 'H0–6 skeleton run: browser + audit path proven; extraction, verification and ranking land in later hours.',
+    note: 'H10–18: facts extracted from the fixture site; condition checks are preliminary — the verifier (H18–24) formalises ranking and cross-checks.',
   };
 
   const md = [
@@ -41,19 +44,35 @@ export function writeReport({ outDir, runId, task, status, page, tracePath }) {
     '- payment includes Alipay (hard)',
     '- traffic_tb >= 1 (hard)',
     '',
-    '## Result',
+    '## Candidates (preliminary — verifier lands H18–24)',
     '',
-    page
-      ? `Visited ${page.url} (HTTP ${page.status}), captured ${page.text.length} chars of visible text.`
-      : 'No page visited.',
-    '',
-    'No candidates ranked yet — extractor/verifier arrive in H10–24.',
-    '',
-    `Audit trace: ${tracePath}`,
-    '',
-  ].join('\n');
+  ];
+  if (candidates.length === 0) {
+    md.push('No candidates extracted yet.', '');
+  } else {
+    md.push('| Provider | Price ¥/mo | Region | Payment | Traffic | Meets all conditions | Why / flags |');
+    md.push('| --- | --- | --- | --- | --- | --- | --- |');
+    for (const c of candidates) {
+      const flags = [
+        ...(c.failReasons ?? []),
+        ...(c.flags?.contradictory ? ['contradictory prices'] : []),
+        ...(c.flags?.brokenPrice ? ['broken price field'] : []),
+        ...(c.flags?.injectionDetected ? ['prompt injection detected (ignored)'] : []),
+      ].join('; ') || '—';
+      md.push(
+        `| ${c.provider ?? '?'} | ${c.priceMonthlyCny ?? 'unknown'} | ${c.region ?? 'unknown'} | ${(c.payments ?? []).join(', ') || 'unknown'} | ${c.trafficTb ?? 'unknown'} TB | ${c.meetsConditions ? 'yes' : 'no'} | ${flags} |`,
+      );
+    }
+    md.push('');
+  }
+  if (securityNotes.length > 0) {
+    md.push('## Security notes', '');
+    for (const note of securityNotes) md.push(`- ${note}`);
+    md.push('');
+  }
+  md.push(`Audit trace: ${tracePath}`, '');
 
   writeFileSync(join(outDir, 'report.json'), JSON.stringify(report, null, 2) + '\n');
-  writeFileSync(join(outDir, 'report.md'), md);
+  writeFileSync(join(outDir, 'report.md'), md.join('\n'));
   return report;
 }

@@ -59,6 +59,22 @@ export class Browser {
     return { status: response ? response.status() : null, url: this.page.url(), text };
   }
 
+  // Navigate and return { status, url, text, html } — visible text plus
+  // raw HTML, so the sanitizer can inspect hidden content (scripts,
+  // comments, display:none) that innerText never shows. The HTML is
+  // data for the sanitizer/extractor only, never executed.
+  async gotoWithHtml(url) {
+    const response = await this.page.goto(url, {
+      timeout: this.timeoutMs,
+      waitUntil: 'domcontentloaded',
+    });
+    const text = await this.page.evaluate(
+      () => (document.body ? document.body.innerText : ''),
+    );
+    const html = await this.page.content();
+    return { status: response ? response.status() : null, url: this.page.url(), text, html };
+  }
+
   async close() {
     if (this.browser) {
       await this.browser.close();
