@@ -3,5 +3,6 @@ out/
 .env
 traces/*
 !traces/.gitkeep
+!traces/sample-*.jsonl
 STOP
 .DS_Store
