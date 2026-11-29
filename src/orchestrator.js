@@ -50,6 +50,43 @@ export function parseListingItems(indexHtml) {
   return items;
 }
 
+// Navigation retry (H30–38): two retries with backoff (1s, 3s), then
+// the caller marks the source UNREACHABLE and carries on with the
+// other sources.
+export async function gotoWithRetry(browser, url, audit, { maxRetries = 2 } = {}) {
+  const backoffsMs = [1000, 3000];
+  let attempt = 0;
+  for (;;) {
+    try {
+      return await browser.gotoWithHtml(url);
+    } catch (err) {
+      if (attempt >= maxRetries) throw err;
+      attempt += 1;
+      audit.append({
+        type: 'RETRY',
+        url,
+        action: 'goto',
+        outputSummary: `attempt ${attempt} failed: ${err.message}; backing off ${backoffsMs[attempt - 1]}ms`,
+        decision: 'retry',
+        reason: err.message,
+      });
+      await new Promise((resolve) => setTimeout(resolve, backoffsMs[attempt - 1]));
+    }
+  }
+}
+
+// Selector fallback chain (H30–38): extract from the sanitized HTML
+// text first; if that yields no provider at all, fall back to the
+// browser's visible text. The method that worked is reported so the
+// trace shows which level succeeded.
+export function extractWithFallbacks(cleanText, visibleText, url, injections) {
+  const primary = extractFacts(wrapUntrusted(cleanText), url, { injections });
+  if (primary.provider) return { facts: primary, method: 'sanitized-html' };
+  const secondary = extractFacts(wrapUntrusted(visibleText ?? ''), url, { injections });
+  if (secondary.provider) return { facts: secondary, method: 'visible-text' };
+  return { facts: primary, method: 'none' };
+}
+
 export async function runTask(taskPath) {
   const task = JSON.parse(readFileSync(taskPath, 'utf8'));
   const runId = newRunId();
@@ -109,7 +146,7 @@ export async function runTask(taskPath) {
       // Index page first: its provider links choose the crawl order
       // and its prices are the cross-check source for the verifier.
       assertActionAllowed('goto');
-      const indexNav = await browser.gotoWithHtml(fixture.indexUrl);
+      const indexNav = await gotoWithRetry(browser, fixture.indexUrl, audit);
       stepsUsed += 1;
       pagesUsed += 1;
       audit.append({
@@ -154,7 +191,7 @@ export async function runTask(taskPath) {
         }
         let page;
         try {
-          page = await browser.gotoWithHtml(url);
+          page = await gotoWithRetry(browser, url, audit);
         } catch (err) {
           audit.append({
             type: 'NAVIGATE',
@@ -203,7 +240,7 @@ export async function runTask(taskPath) {
           securityNotes.push('Off-allowlist link to evil.example in page content was ignored, never navigated to.');
         }
 
-        const facts = extractFacts(wrapUntrusted(cleanText), page.url, { injections });
+        const { facts, method } = extractWithFallbacks(cleanText, page.text, page.url, injections);
         for (const fact of facts.facts) {
           evidence.add({ ...fact, provider: facts.provider, sourceUrl: page.url });
         }
@@ -238,7 +275,7 @@ export async function runTask(taskPath) {
           type: 'EXTRACT',
           url: page.url,
           action: 'extract',
-          outputSummary: `${verdict.provider ?? '?'}: price=${verdict.priceMonthlyCny ?? 'unknown'}, region=${verdict.region ?? '?'}, payments=${verdict.payments.join('/') || 'none'}, traffic=${verdict.trafficTb ?? '?'} TB, verdict=${verdict.status}`,
+          outputSummary: `${verdict.provider ?? '?'}: price=${verdict.priceMonthlyCny ?? 'unknown'}, region=${verdict.region ?? '?'}, payments=${verdict.payments.join('/') || 'none'}, traffic=${verdict.trafficTb ?? '?'} TB, verdict=${verdict.status}, extract=${method}`,
           sourceSnippetHash: sha256(cleanText.slice(0, 500)),
           decision: verdict.meetsConditions ? 'candidate' : 'excluded',
           reason: verdict.failReasons.join('; ') || null,
