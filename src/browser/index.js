@@ -75,6 +75,69 @@ export class Browser {
     return { status: response ? response.status() : null, url: this.page.url(), text, html };
   }
 
+  // Discover links on the current page from the live DOM — no regex
+  // over raw HTML. Returns [{ href, attr, text }] in document order:
+  // href is resolved to an absolute URL, attr is the raw href
+  // attribute (what clickLink matches on), text is the link label.
+  async listLinks() {
+    const links = await this.page.locator('a').all();
+    const out = [];
+    for (const link of links) {
+      const href = await link.getAttribute('href');
+      if (!href) continue;
+      const text = (await link.innerText()).replace(/\s+/g, ' ').trim();
+      let absolute;
+      try {
+        absolute = new URL(href, this.page.url()).href;
+      } catch {
+        continue;
+      }
+      out.push({ href: absolute, attr: href, text });
+    }
+    return out;
+  }
+
+  // Click a real link on the current page (action 'click-link') and
+  // return { status, url, text, html } like gotoWithHtml. The caller
+  // checks the guard first; this method only clicks anchors that are
+  // actually on the page. `attr` is the link's raw href attribute as
+  // returned by listLinks; Playwright's locator click handles the
+  // navigation (an evaluate-based click can lose its execution
+  // context mid-navigation).
+  async clickLink(attr) {
+    const selector = `a[href="${String(attr).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`;
+    const locator = this.page.locator(selector);
+    if ((await locator.count()) === 0) {
+      throw new Error(`no link to ${attr} on this page`);
+    }
+    await locator.first().click({ timeout: this.timeoutMs });
+    await this.page.waitForLoadState('domcontentloaded', { timeout: this.timeoutMs });
+    const text = await this.page.evaluate(
+      () => (document.body ? document.body.innerText : ''),
+    );
+    const html = await this.page.content();
+    return { status: null, url: this.page.url(), text, html };
+  }
+
+  // Scroll to the bottom of the current page (action 'scroll').
+  // Returns { scrollY, scrollHeight, text } — text re-read after the
+  // scroll, so lazy content that only appears on scroll is seen.
+  async scroll() {
+    const { scrollY, scrollHeight } = await this.page.evaluate(() => {
+      window.scrollTo(0, document.body ? document.body.scrollHeight : 0);
+      return { scrollY: window.scrollY, scrollHeight: document.body ? document.body.scrollHeight : 0 };
+    });
+    const text = await this.page.evaluate(
+      () => (document.body ? document.body.innerText : ''),
+    );
+    return { scrollY, scrollHeight, text };
+  }
+
+  // Re-read the visible text of the current page (action 'read').
+  async read() {
+    return this.page.evaluate(() => (document.body ? document.body.innerText : ''));
+  }
+
   async close() {
     if (this.browser) {
       await this.browser.close();

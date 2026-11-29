@@ -19,6 +19,7 @@ export function writeReport({
   tracePath,
   integrity = { ok: true, failures: [] },
   evidenceFactCount = 0,
+  llm = { mode: 'mock', model: 'mock' },
 }) {
   mkdirSync(outDir, { recursive: true });
 
@@ -30,6 +31,7 @@ export function writeReport({
     mode: task.mode,
     currency: task.currency ?? 'CNY',
     status,
+    llm: { mode: llm.mode, model: llm.model },
     conditions,
     candidates,
     winners,
@@ -45,6 +47,7 @@ export function writeReport({
     '',
     `- Goal: ${task.goal}`,
     `- Mode: ${task.mode}`,
+    `- LLM: ${llm.mode === 'gemini' ? `${llm.model} (live, free tier)` : 'mock (deterministic, $0)'}`,
     `- Status: ${status}`,
     '',
     '## Conditions',

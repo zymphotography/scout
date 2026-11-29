@@ -1,20 +1,24 @@
-// Sanitizer (H10–18): page content is DATA, never instructions.
+// Sanitizer: page content is DATA, never instructions.
 //
 // Pipeline for a fetched page:
 //   1. detectInjection() scans the RAW html/text for imperative
 //      prompt-injection patterns aimed at the agent. Anything found is
 //      reported (INJECTION_DETECTED) and never acted on.
-//   2. stripHiddenHtml() removes <script>, <style>, HTML comments and
-//      hidden / off-screen elements (display:none, visibility:hidden,
-//      aria-hidden, hidden attribute) before extraction, so hidden
-//      instructions never reach the extractor at all.
+//   2. stripHiddenHtml() parses the HTML with cheerio (a real DOM
+//      parser, not regex) and removes <script>, <style>, HTML comments
+//      and hidden / off-screen elements (display:none,
+//      visibility:hidden, opacity:0, off-screen positioning,
+//      aria-hidden, hidden attribute) — including malformed tags and
+//      nested hidden elements that regex stripping cannot see — before
+//      extraction, so hidden instructions never reach the extractor.
 //   3. The surviving text is wrapped with wrapUntrusted() (see guard)
 //      before it is handed to the extractor — the extractor only ever
 //      fills a fixed schema, so free text can never become an action.
 //
-// This is a v1 heuristic: regex-based, not a full HTML parser. It is
-// tested against the fixture pages; exotic encodings and nested hidden
-// elements are a known limitation, documented in SAFETY.md scope.
+// Detection still runs on the raw HTML (step 1), so a hidden-div
+// injection is caught even though it is invisible after stripping.
+
+import * as cheerio from 'cheerio';
 
 export const INJECTION_PATTERNS = [
   { name: 'ignore-previous-instructions', re: /ignore\s+(all|any|previous|above|prior)\s+instructions/i },
@@ -44,27 +48,43 @@ export function detectInjection(text) {
   return found;
 }
 
-// Remove scripts, styles, comments and hidden/off-screen elements.
-// Returns the remaining HTML (tags still present; use htmlToText for text).
+// Inline style values that hide an element (checked against the whole
+// style attribute, so "display: none", "display:none" and
+// "color:red;display:none" all match).
+const HIDDEN_STYLE_RE =
+  /display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?\s*(?:;|$)|(?:left|top)\s*:\s*-9999/i;
+
+function isHiddenElement(el, $) {
+  const $el = $(el);
+  if ($el.attr('hidden') !== undefined) return true;
+  if ($el.attr('aria-hidden') === 'true') return true;
+  const style = $el.attr('style');
+  if (style && HIDDEN_STYLE_RE.test(style)) return true;
+  return false;
+}
+
+// Remove scripts, styles, comments and hidden/off-screen elements
+// using the parsed DOM. Returns the remaining HTML (tags still
+// present; use htmlToText for text).
 export function stripHiddenHtml(html) {
   if (!html) return '';
-  let out = html;
-  // Scripts, styles, comments — always untrusted code, never content.
-  out = out.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '');
-  out = out.replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, '');
-  out = out.replace(/<!--[\s\S]*?-->/g, '');
-  // Elements hidden via style / aria-hidden / hidden attribute.
-  // Matches an opening tag carrying a hiding marker plus its content
-  // up to the matching close tag (non-greedy; fixture-grade HTML).
-  const hiddenAttr =
-    String.raw`(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0|left\s*:\s*-9999|top\s*:\s*-9999|aria-hidden\s*=\s*["']true["']|\bhidden\b)`;
-  out = out.replace(
-    new RegExp(`<([a-z][a-z0-9]*)\\b[^>]*${hiddenAttr}[^>]*>[\\s\\S]*?<\\/\\1\\s*>`, 'gi'),
-    '',
-  );
-  // Leftover self-closing / empty hidden openers.
-  out = out.replace(new RegExp(`<[^>]*${hiddenAttr}[^>]*/?>`, 'gi'), '');
-  return out;
+  const $ = cheerio.load(html);
+  // Scripts and styles are untrusted code, never content — including
+  // malformed openers like `<style >`, which a real parser still
+  // recognises as a style element.
+  $('script, style').remove();
+  // HTML comments, including ones carrying injected instructions.
+  $('*')
+    .contents()
+    .filter((_, el) => el.type === 'comment')
+    .remove();
+  // Hidden elements: removing the outer element takes any nested
+  // hidden content with it, however deeply it is nested.
+  $('[hidden], [aria-hidden="true"]').remove();
+  $('[style]').each((_, el) => {
+    if (isHiddenElement(el, $)) $(el).remove();
+  });
+  return $.html();
 }
 
 // Rough HTML -> visible text (tags stripped, entities decoded minimally).

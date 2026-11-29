@@ -17,6 +17,8 @@ test('e2e demo: fixture run extracts 6 providers, 2 winners, valid trace', { tim
     cwd: ROOT,
     encoding: 'utf8',
     timeout: 110_000,
+    // Deterministic: force mock mode even if a local .env holds a key.
+    env: { ...process.env, SCOUT_LLM_MODE: 'mock' },
   });
   const runId = out.match(/run (run-\S+) — completed/)?.[1];
   assert.ok(runId, `demo should complete; got: ${out}`);
@@ -48,4 +50,12 @@ test('e2e demo: fixture run extracts 6 providers, 2 winners, valid trace', { tim
   const traceText = readFileSync(join(ROOT, 'traces', `${runId}.jsonl`), 'utf8');
   assert.match(traceText, /INJECTION_DETECTED/);
   assert.match(traceText, /GUARD_BLOCK/);
+
+  // Interaction loop: the run really clicked links, scrolled and
+  // discovered links from the DOM — every guard action was executed.
+  assert.match(traceText, /"action":"click-link"/);
+  assert.match(traceText, /"action":"scroll"/);
+  assert.match(traceText, /DISCOVER/);
+  // The report is honest about its LLM mode.
+  assert.equal(report.llm.mode, 'mock');
 });

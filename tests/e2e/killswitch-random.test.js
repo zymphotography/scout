@@ -58,6 +58,7 @@ function spawnRun(monitorPort) {
     cwd: ROOT,
     env: {
       ...process.env,
+      SCOUT_LLM_MODE: 'mock',
       SCOUT_MONITOR_PORT: String(monitorPort),
       SCOUT_STEP_DELAY_MS: String(STEP_DELAY_MS),
     },

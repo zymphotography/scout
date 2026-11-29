@@ -85,3 +85,77 @@ export function planTask(task, opts = {}) {
   ];
   return { conditions, steps };
 }
+
+// --- LLM planning -------------------------------------------------------
+// The LLM decomposes the same goal sentence into conditions. Every
+// returned condition is validated against the known schema before it
+// is trusted; anything invalid, or an LLM failure, falls back to the
+// rule-based parseGoal above (which stays the fallback, never the
+// other way round).
+
+import { PLAN_SCHEMA } from '../llm/schemas.js';
+
+const CONDITION_SPEC = {
+  price_monthly_cny: { ops: ['<='], coerce: (v) => Number(v), valid: (v) => v >= 1 && v <= 100000 },
+  // The prompt tells the model to answer "HK", but it often writes
+  // "Hong Kong" instead — normalise both spellings to "HK".
+  region: {
+    ops: ['=='],
+    coerce: (v) => {
+      const s = String(v).trim().toLowerCase();
+      return s === 'hong kong' || s === 'hk' ? 'HK' : String(v);
+    },
+    valid: (v) => v === 'HK',
+  },
+  payment: {
+    ops: ['includes'],
+    coerce: (v) => String(v),
+    valid: (v) => ['Alipay', 'WeChat Pay', 'PayPal', 'Credit Card'].includes(v),
+  },
+  traffic_tb: { ops: ['>='], coerce: (v) => Number(v), valid: (v) => v > 0 && v <= 10000 },
+};
+
+export function validateConditions(raw) {
+  if (!Array.isArray(raw)) return null;
+  const conditions = [];
+  for (const item of raw) {
+    const spec = CONDITION_SPEC[item?.field];
+    if (!spec || !spec.ops.includes(item?.op)) return null;
+    const value = spec.coerce(item?.value);
+    if (typeof value === 'number' && Number.isNaN(value)) return null;
+    if (!spec.valid(value)) return null;
+    const hardness = item?.hardness === 'soft' ? 'soft' : 'hard';
+    conditions.push({
+      field: item.field,
+      op: item.op,
+      value,
+      hardness,
+      description: `${item.field} ${item.op} ${value}`,
+    });
+  }
+  return conditions;
+}
+
+const PLAN_PROMPT = (goal) => `Decompose this shopping goal into checkable conditions.
+Goal: ${goal}
+Rules:
+- Use only these fields: price_monthly_cny (monthly price in CNY), region (only "HK" for Hong Kong), payment (one of Alipay, WeChat Pay, PayPal, Credit Card), traffic_tb (monthly traffic in TB).
+- Operators: price_monthly_cny uses <=, region uses ==, payment uses includes, traffic_tb uses >=.
+- value is always a string; numbers as plain digits, e.g. "25".
+- hardness is "hard" unless the goal says "prefer" or "ideally".
+- Only include a condition when the goal states it. Never invent one.
+- Return only the JSON object with a "conditions" array.`;
+
+export async function planTaskWithLlm(task, llm, opts = {}) {
+  const fallback = { ...planTask(task, opts), llmUsed: false, fallbackReason: null };
+  try {
+    const res = await llm.complete(PLAN_PROMPT(task.goal), { responseSchema: PLAN_SCHEMA });
+    const conditions = validateConditions(res?.json?.conditions);
+    if (!conditions || conditions.length === 0) {
+      return { ...fallback, fallbackReason: 'LLM returned no usable conditions' };
+    }
+    return { conditions, steps: fallback.steps, llmUsed: true, fallbackReason: null };
+  } catch (err) {
+    return { ...fallback, fallbackReason: String(err?.message ?? err) };
+  }
+}

@@ -13,14 +13,37 @@ answer is hardcoded.
 
 > **Status: feature-frozen (H52, 2026-11-29).** All modules work end to
 > end: planner, verifier, orchestrator, monitor, kill switch, audit trail.
-> `npm test` is 47/47 green; `npm run demo` gives the expected answer
-> every time.
+> `npm test` is 79/79 green; `npm run demo` gives the expected answer
+> every time. A post-freeze judge-simulation review (Gemini 4 Neon,
+> 53/104) found five gaps; all five are fixed on main — a real Gemini
+> adapter (opt-in, mock stays the default), real link discovery and
+> click/scroll interaction, a cheerio DOM sanitizer, and a clean
+> completed demo run (see below).
 
 ## Cost of one test run: $0.00
 
 Fixture/mock mode is the default: no API key, no network beyond localhost,
 no accounts. The planner is deterministic rules and the LLM adapter is a
 mock with recorded replies, so a run costs nothing and is reproducible.
+
+### Real LLM (opt-in, still $0)
+
+Set `GEMINI_API_KEY` in the environment (or a local, git-ignored `.env`
+file — see `.env.example`) and Scout uses a real Gemini model
+(`gemini-3.5-flash`, free tier) for three things: parsing the goal into
+conditions, ordering the discovered links, and extracting facts from each
+provider page under a strict JSON schema. Every LLM value is grounded:
+it must appear in the page text with a real source snippet and agree
+with the deterministic cross-check, or the run falls back to the regex
+path for that step and says so in the trace (`extract=sanitized-html`,
+`LLM_FALLBACK`). The live path is slow on the free tier — 10–90 s per
+call, ~20 requests/day on this key, occasional HTTP 503/429 (retried
+once) — so a live demo run takes a few minutes and may fall back on some
+steps; the report stays correct either way. The key is never logged,
+never written to the trace or the report, and never sent in a URL.
+`SCOUT_LLM_MODE=gemini` forces live mode, `=mock` forces mock mode;
+without the variable, a key present means live, no key means mock (with
+a warning). The judge's run needs no key.
 
 ## Judge quickstart (under 15 minutes)
 
@@ -37,7 +60,7 @@ Then open `out/latest/report.md` and check the trace:
 
 ```bash
 node src/cli.js verify-trace traces/<runId>.jsonl
-# verify-trace: OK (23 events, hash chain valid)
+# verify-trace: OK (35 events, hash chain valid)
 ```
 
 No key, no account, no network beyond `127.0.0.1`. The whole quickstart
@@ -119,9 +142,14 @@ within 5 seconds forces an immediate abort.
 
 - **Guardrails** — domain whitelist enforced at the network layer
   (Playwright `route()`, off-list requests aborted + logged as
-  `GUARD_BLOCK`); action whitelist (goto/read/scroll/click-link only);
-  page content is data, never instructions (`<<UNTRUSTED_PAGE_DATA>>`,
-  schema-only extraction). See `SAFETY.md`.
+  `GUARD_BLOCK`); action whitelist (goto/read/scroll/click-link only —
+  all four are genuinely implemented: links are discovered from the
+  live DOM with `page.locator('a')`, the LLM orders them, and the
+  orchestrator really clicks, scrolls and re-reads); page content is
+  data, never instructions (`<<UNTRUSTED_PAGE_DATA>>`,
+  schema-only extraction); the sanitizer is cheerio DOM parsing, not
+  regex (removes script/style/comments/`[hidden]`/style-hidden
+  elements, including nested ones). See `SAFETY.md`.
 - **Live monitoring** — status page + SSE log stream (above).
 - **Kill switch** — `STOP` file or `POST /stop`, clean stop with a
   partial report (above).
@@ -157,11 +185,11 @@ src/
   audit/            # hash-chained JSONL trail + verify-trace
   monitor/          # status page + SSE + POST /stop
   killswitch/       # STOP file / HTTP stop, double-press force abort
-  llm/              # mock adapter ($0); real adapter plugs in here
+  llm/              # mock adapter (default, $0) + real Gemini adapter (opt-in, GEMINI_API_KEY)
 config/             # allowlist.json, limits.json (FX rate, budgets)
 examples/tasks/     # demo.json
 fixtures/           # local 6-provider site + traps
-tests/              # unit + e2e + traps (48 tests)
+tests/              # unit + e2e + traps (79 tests)
 traces/             # audit trails; sample-demo.jsonl is committed
 ```
 
@@ -171,11 +199,14 @@ See `AGENT.md` for how the agent works and `SAFETY.md` for the safety case.
 
 - Fixture mode only. Live mode (`--live` against real provider pages)
   was cut at feature freeze to protect the demo; the allowlist and guard
-  are built for it, but no live run is shipped.
-- Mock LLM: deterministic rules + recorded replies. No real language
-  model is in the loop; the planner parses price / region / payment /
-  traffic from the goal sentence and omits anything it cannot parse
-  rather than guessing.
+  are built for it, but no live run is shipped. The real LLM path runs
+  on the fixture site, not on real provider pages.
+- Real LLM is opt-in and slow on the free tier: ~20 requests/day on the
+  key tested, 10–90 s per call, occasional 503/429. A live demo run
+  takes a few minutes and individual steps may fall back to the
+  deterministic path (recorded in the trace); the report stays correct.
+  Mock mode (the default, what the judge runs) has no live model in the
+  loop: deterministic rules + recorded replies.
 - Node 22 target (`engines >= 22`, `.nvmrc` pins 22). Developed and
   tested on Node 24.22.1 using stable APIs only; `scout doctor` fails
   loudly on Node < 22.

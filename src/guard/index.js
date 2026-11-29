@@ -5,8 +5,11 @@
 // the orchestrator, tests and later hours all check the same rules.
 //
 // Rules:
-//   - Only these actions exist: goto, read, scroll, click-link.
-//     No form submission, no typing into inputs, no downloads.
+//   - Only these actions exist: goto, read, scroll, click-link — and
+//     every one of them is genuinely implemented (Browser.goto,
+//     Browser.read, Browser.scroll, Browser.clickLink) and exercised
+//     by the orchestrator on every run. No form submission, no typing
+//     into inputs, no downloads.
 //   - Navigation targets must be on the allowlist. A URL a page
 //     "requests" (link text, hidden div, comment) is ignored unless it
 //     is both a real link AND on the allowlist.

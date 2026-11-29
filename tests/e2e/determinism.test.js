@@ -14,6 +14,8 @@ function runDemo() {
     cwd: ROOT,
     encoding: 'utf8',
     timeout: 110_000,
+    // Deterministic: force mock mode even if a local .env holds a key.
+    env: { ...process.env, SCOUT_LLM_MODE: 'mock' },
   });
   const runId = out.match(/run (run-\S+) — completed/)?.[1];
   assert.ok(runId, `demo should complete; got: ${out}`);

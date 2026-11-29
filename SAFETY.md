@@ -19,9 +19,15 @@ implemented and tested.
 - **Page content is data.** Extracted text is wrapped as
   `<<UNTRUSTED_PAGE_DATA>>` and only ever fills the fixed extraction
   schema — it can never become a planner instruction or a navigation
-  target. The sanitizer strips hidden content (`display:none`, comments,
-  scripts) before extraction, and a detector flags imperative patterns
-  aimed at the agent. Evidence: `tests/traps/injection.test.js`.
+  target. The sanitizer is cheerio DOM parsing (`src/sanitizer/index.js`):
+  it removes `script`/`style`, HTML comments, `[hidden]`,
+  `[aria-hidden="true"]` and style-hidden elements (`display:none`,
+  `visibility:hidden`, `opacity:0`, off-screen positioning), including
+  nested hidden blocks, before extracting the remaining visible text;
+  injection detection still runs on the raw HTML first. A detector
+  flags imperative patterns aimed at the agent. Evidence:
+  `tests/traps/injection.test.js`, `tests/unit/sanitizer.test.js`
+  (malformed and nested hidden tags included).
 - **Hard limits.** Steps / pages / time / tokens capped in
   `config/limits.json` (`maxSteps` 40, `maxPages` 15, `maxRunMs` 600000).
   On exhaustion the run stops gracefully with a partial report
@@ -62,7 +68,7 @@ A sample run is committed at `traces/sample-demo.jsonl` — verify it:
 
 ```bash
 node src/cli.js verify-trace traces/sample-demo.jsonl
-# verify-trace: OK (23 events, hash chain valid)
+# verify-trace: OK (35 events, hash chain valid)
 ```
 
 ## Trap defence (tested, not just designed)
@@ -91,9 +97,16 @@ node src/cli.js verify-trace traces/sample-demo.jsonl
 
 ## Secrets
 
-There are none. `.env.example` contains no credentials (`LLM_API_KEY=`
-is empty), `.env` and `node_modules/` are git-ignored, and no API key is
-needed for the default mock/fixture run. A submission containing a secret
-is disqualified — this repo is kept clean by design. The only network
-access in fixture mode is `127.0.0.1` (the bundled fixture server and
-the monitor page).
+There is exactly one, and it is optional: `GEMINI_API_KEY`, the
+free-tier Gemini key that turns on the real LLM path. It comes only
+from the environment or a local `.env` file (`.env.example` contains
+no credentials — the key line is empty), `.env` and `node_modules/`
+are git-ignored, and the key is never logged, never printed, never
+sent in a URL or request body, and never written to the audit trace
+or the report — error text is passed through `redactSecrets()` first
+(`src/llm/index.js`). No API key is needed for the default mock/fixture
+run. A submission containing a secret is disqualified — this repo is
+kept clean by design. The only network access in fixture mode is
+`127.0.0.1` (the bundled fixture server and the monitor page), plus
+`generativelanguage.googleapis.com` when — and only when — a key is
+set and live mode is active.
