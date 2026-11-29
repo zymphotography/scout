@@ -174,6 +174,7 @@ test('e2e kill switch: POST /stop -> graceful stop, STOPPED_BY_USER, valid trace
 test('e2e kill switch: STOP file in out/<runId>/ -> graceful stop, STOPPED_BY_USER', { timeout: 120_000 }, async () => {
   const port = 17778;
   const before = new Set(runDirs().map((d) => d.name));
+  const spawnAt = Date.now();
   const { child, output } = spawnRun(port);
   try {
     await waitFor(async () => (await httpStatus(`http://127.0.0.1:${port}/`)) === 200, {
@@ -182,10 +183,15 @@ test('e2e kill switch: STOP file in out/<runId>/ -> graceful stop, STOPPED_BY_US
     });
 
     // The run dir is created at run start: wait for a NEW out/run-* dir,
-    // then drop the STOP file into it mid-run.
+    // then drop the STOP file into it mid-run. Oldest fresh dir created
+    // after this test spawned is this run's own dir (newest-first would
+    // risk grabbing a run dir created by a concurrent test file; the
+    // suite runs files serially, but this is cheap insurance).
     const runDir = await waitFor(() => {
-      const fresh = runDirs().find((d) => !before.has(d.name));
-      return fresh ? fresh.name : null;
+      const fresh = runDirs().filter((d) => !before.has(d.name) && d.mtime >= spawnAt);
+      if (fresh.length === 0) return null;
+      fresh.sort((a, b) => a.mtime - b.mtime);
+      return fresh[0].name;
     }, { timeoutMs: 15_000, label: 'a new out/run-* directory to appear (orchestrator must create it at run start)' });
     writeFileSync(join(OUT_DIR, runDir, 'STOP'), '');
 

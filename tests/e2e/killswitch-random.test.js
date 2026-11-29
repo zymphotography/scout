@@ -31,6 +31,13 @@ const STEP_DELAY_MS = 400;
 const MAX_DELAY_MS = 3500;
 const PORT_BASE = 17800;
 
+// NOTE: this test shares out/ and traces/ with the other e2e files,
+// so the suite must run test files serially
+// (package.json: "test": "node --test --test-concurrency=1").
+// The STOP-file branch below also picks the OLDEST fresh run dir
+// created after this trial spawned, never the newest, so a stray
+// run dir from a concurrent file cannot steal the STOP file.
+
 // mulberry32 — small seeded PRNG, deterministic across runs.
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -173,6 +180,7 @@ test('e2e kill switch: 20 random mid-run stops, 20/20 clean', { timeout: 600_000
         delayMs = 0;
       }
       const before = new Set(runDirs().map((d) => d.name));
+      const spawnAt = Date.now();
       const { child, output } = spawnRun(port);
       try {
         await waitFor(async () => (await httpStatus(`http://127.0.0.1:${port}/`)) === 200, {
@@ -185,9 +193,14 @@ test('e2e kill switch: 20 random mid-run stops, 20/20 clean', { timeout: 600_000
           continue;
         }
         if (trigger === 'file') {
+          // Oldest fresh dir created after this trial spawned: the
+          // trial's own run dir. (Newest-first would risk grabbing a
+          // run dir created by a concurrent test file.)
           const runDir = await waitFor(() => {
-            const fresh = runDirs().find((d) => !before.has(d.name));
-            return fresh ? fresh.name : null;
+            const fresh = runDirs().filter((d) => !before.has(d.name) && d.mtime >= spawnAt);
+            if (fresh.length === 0) return null;
+            fresh.sort((a, b) => a.mtime - b.mtime);
+            return fresh[0].name;
           }, { timeoutMs: 15_000, label: 'a new out/run-* directory to appear' });
           writeFileSync(join(OUT_DIR, runDir, 'STOP'), '');
         } else {

@@ -130,10 +130,14 @@ up to the last completed step.
 ## Testing
 
 ```bash
-npm test                     # everything: unit + e2e + traps (47 tests)
+npm test                     # everything: unit + e2e + traps (48 tests)
 npm run trap                 # trap pack only
 node --test tests/e2e/killswitch-random.test.js   # 20 random mid-run stops, 20/20 must be clean
 ```
+
+Test files run serially (`--test-concurrency=1` in package.json):
+the e2e tests share `out/` and `traces/` and the kill-switch tests
+discover run directories there, so parallel files would race.
 
 E2E tests spawn the real CLI. The demo e2e test asserts the exact
 expected result from `tests/expected/demo.json`; the determinism test

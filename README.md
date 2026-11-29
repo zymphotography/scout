@@ -161,7 +161,7 @@ src/
 config/             # allowlist.json, limits.json (FX rate, budgets)
 examples/tasks/     # demo.json
 fixtures/           # local 6-provider site + traps
-tests/              # unit + e2e + traps (47 tests)
+tests/              # unit + e2e + traps (48 tests)
 traces/             # audit trails; sample-demo.jsonl is committed
 ```
 
