@@ -66,5 +66,5 @@ async function main() {
 
 main().catch((err) => {
   console.error(`scout: ${err.message}`);
-  process.exit(1);
+  process.exit(err.exitCode ?? 1);
 });
